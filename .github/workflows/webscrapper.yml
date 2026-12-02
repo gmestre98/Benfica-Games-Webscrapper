@@ -16,6 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
       - name: Install Chrome and Chromedriver
+        id: setup-chrome
         uses: browser-actions/setup-chrome@v1
         with:
           chrome-version: '125.0.6422.60'
@@ -23,7 +24,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10.12'
+          python-version: '3.12'
           cache: 'pip'
       - name: Install dependencies
         shell: bash
@@ -39,6 +40,9 @@ jobs:
           set -euo pipefail
           echo "$SERVICE_ACCOUNT" > service_account.json
       - name: Run Webscrapper Script
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          CHROMEDRIVER_PATH: ${{ steps.setup-chrome.outputs.chromedriver-path }}
         shell: bash
         run: |
           set -euo pipefail
