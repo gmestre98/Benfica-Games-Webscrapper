@@ -17,6 +17,9 @@ import shlex
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 PROTECTED = (
     ".claude/settings.json",
     ".claude/projects-dashboard/",
@@ -82,6 +85,13 @@ def decide(payload: dict) -> tuple[str, str] | None:
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
+        if payload.get("session_id"):
+            from pd_common import mark_guard
+
+            mark_guard(payload["session_id"])
+    except Exception:
+        payload = {}  # never block on a guard bug
+    try:
         verdict = decide(payload)
     except Exception:
         return 0  # never block on a guard bug

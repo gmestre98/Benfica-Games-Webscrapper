@@ -12,16 +12,20 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime
 from typing import Any
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import usage  # noqa: E402
 from pd_common import (  # noqa: E402
+    LISBON,
     GitHub,
     current_branch,
     load_config,
     load_state,
+    read_marker,
     log_error,
     now_iso,
     save_state,
@@ -79,7 +83,10 @@ def on_prompt(p: dict[str, Any], cfg: dict[str, Any]) -> None:
     st["report"] = None
     save_state(sid, st)
     if st.get("issue"):
-        GitHub.from_env(cfg).set_status(int(st["issue"]), "status:working")
+        gh = GitHub.from_env(cfg)
+        # A reply in a finished session doesn't reopen its prompt.
+        if gh.issue(int(st["issue"])).get("state") != "closed":
+            gh.set_status(int(st["issue"]), "status:working")
 
 
 def on_permission(p: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -95,11 +102,32 @@ def on_permission(p: dict[str, Any], cfg: dict[str, Any]) -> None:
     push(cfg, st, "needs your approval", f"Approve or deny {tool} in the session.", "needs-you")
 
 
+def remember_decision(gh: GitHub, n: int, text: str) -> None:
+    """Keeps the question's first line by day, for the daily summary."""
+    first = next((l.strip() for l in text.splitlines() if l.strip()), "Decision")
+    asked = list(read_marker(gh.issue(n).get("body")).get("decisions") or [])
+    asked.append({"day": datetime.now(LISBON).strftime("%Y-%m-%d"), "text": first[:140].replace("-->", "")})
+    gh.update_marker(n, {"decisions": asked[-10:]})
+
+
+def release_next(gh: GitHub, st: dict[str, Any], cfg: dict[str, Any]) -> None:
+    """The project is free again: its next queued prompt doesn't wait for the scheduler.
+    Pause and budget are checked when the runner claims it."""
+    project = st.get("project") or cfg["project"]
+    try:
+        if project != "*":
+            gh.release_next(project)
+    except Exception as e:  # the scheduler releases it within 30 minutes anyway
+        log_error(f"release next: {e}")
+
+
 def on_stop(p: dict[str, Any], cfg: dict[str, Any]) -> None:
     if p.get("stop_hook_active"):
         return
     sid = p["session_id"]
     st = load_state(sid)
+    if st.get("runner") and not st.get("issue"):
+        return  # the runner found nothing it may run
     report = st.get("report") or {}
     gh = GitHub.from_env(cfg)
     n = ensure_issue(gh, cfg, st)
@@ -108,6 +136,8 @@ def on_stop(p: dict[str, Any], cfg: dict[str, Any]) -> None:
     u = usage.collect(p.get("transcript_path") or "")
     gh.update_marker(n, {"usage": u if u is not None else "unknown"})
 
+    if gh.issue(n).get("state") == "closed" and not report:
+        return
     kind = report.get("type")
     if kind == "shipped":
         gh.comment(n, f"**Shipped**\n\n{report.get('text', '')}")
@@ -115,14 +145,19 @@ def on_stop(p: dict[str, Any], cfg: dict[str, Any]) -> None:
         gh.update_issue(n, state="closed", state_reason="completed")
         if cfg.get("pushOnShipped", True):
             push(cfg, st, "shipped", report.get("text", "")[:200], "shipped")
+        release_next(gh, st, cfg)
     elif kind == "failed":
         gh.comment(n, f"**Failed**\n\n{report.get('text', '')}")
         gh.set_status(n, "status:failed")
         push(cfg, st, "failed", report.get("text", "")[:200], "failed")
     elif kind == "decision":
         gh.comment(n, f"**Decision needed**\n\n{report.get('text', '')}")
+        remember_decision(gh, n, report.get("text", ""))
         gh.set_status(n, "status:needs-you")
         push(cfg, st, "needs a decision", report.get("text", "")[:200], "needs-you")
+    elif kind == "waiting":
+        gh.comment(n, f"**In review**\n\n{report.get('text', '')}")
+        gh.set_status(n, "status:working")
     else:
         # Turn ended with no report: the session is waiting on you. Runs started by the
         # dashboard push; sessions you are driving yourself only update their status.
