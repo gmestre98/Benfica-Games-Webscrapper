@@ -1,3 +1,6 @@
 .venv
 service_account.json
 token.json
+
+# projects-dashboard hook state (per machine)
+.claude/projects-dashboard/.state/
