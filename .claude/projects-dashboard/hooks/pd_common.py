@@ -30,7 +30,8 @@ except Exception:  # pragma: no cover - very old Python or no tzdata
 KIT_DIR = Path(__file__).resolve().parent.parent  # .claude/projects-dashboard
 MARKER_RE = re.compile(r"<!-- projects-dashboard: (\{.*?\}) -->", re.S)
 STATUS_PREFIX = "status:"
-RUN_PREFIX = "run:"
+RUN_PREFIX = "run:"  # older per-project form
+RUN_LABEL = "run"
 API = "https://api.github.com"
 
 
@@ -149,12 +150,16 @@ class GitHub:
 
     @classmethod
     def from_env(cls, cfg: dict[str, Any]) -> "GitHub":
+        """INBOX_TOKEN when set; otherwise the session's own GitHub access through `gh`,
+        which works in cloud sessions that have the inbox repo attached (runner sessions)."""
         token = os.environ.get("INBOX_TOKEN")
-        if not token:
-            raise GitHubError("INBOX_TOKEN is not set in this environment")
-        return cls(token, cfg["inbox"])
+        if not token and not _gh_available():
+            raise GitHubError("No INBOX_TOKEN and no gh CLI in this environment")
+        return cls(token or "", cfg["inbox"])
 
     def req(self, method: str, path: str, body: Any = None) -> Any:
+        if not self.token:
+            return _gh_api(method, path, body)
         url = path if path.startswith("http") else API + path
         data = json.dumps(body).encode() if body is not None else None
         r = urllib.request.Request(
@@ -209,9 +214,9 @@ class GitHub:
         return json.loads(base64.b64decode(meta["content"]).decode())
 
     def set_status(self, n: int, status: str | None, extra_labels: list[str] = ()) -> None:
-        """Replace every status:* and run:* label on the issue with `status`."""
+        """Replace every status:* and run label on the issue with `status`."""
         current = [l["name"] for l in self.issue(n).get("labels", [])]
-        keep = [l for l in current if not l.startswith((STATUS_PREFIX, RUN_PREFIX))]
+        keep = [l for l in current if l != RUN_LABEL and not l.startswith((STATUS_PREFIX, RUN_PREFIX))]
         new = keep + ([status] if status else []) + [l for l in extra_labels if l not in keep]
         self.update_issue(n, labels=new)
 
@@ -220,6 +225,29 @@ class GitHub:
         data = read_marker(issue.get("body"))
         data.update(patch)
         self.update_issue(n, body=write_marker(issue.get("body"), data))
+
+
+def _gh_available() -> bool:
+    try:
+        return subprocess.run(["gh", "--version"], capture_output=True, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def _gh_api(method: str, path: str, body: Any = None) -> Any:
+    """REST call through the gh CLI (the cloud GitHub proxy supplies the credential)."""
+    args = ["gh", "api", "-X", method, path.replace(API, ""), "-H", "Accept: application/vnd.github+json"]
+    if body is not None:
+        args += ["--input", "-"]
+    out = subprocess.run(
+        args,
+        input=json.dumps(body).encode() if body is not None else None,
+        capture_output=True,
+        timeout=30,
+    )
+    if out.returncode != 0:
+        raise GitHubError(f"gh api {method} {path}: {out.stderr.decode(errors='replace')[:300]}")
+    return json.loads(out.stdout) if out.stdout.strip() else None
 
 
 # --- push through Firebase Cloud Messaging -------------------------------------

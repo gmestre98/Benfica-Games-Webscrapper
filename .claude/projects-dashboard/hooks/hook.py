@@ -46,15 +46,17 @@ def ensure_issue(gh: GitHub, cfg: dict[str, Any], st: dict[str, Any]) -> int:
         "Session started outside the dashboard.\n\n"
         + f"<!-- projects-dashboard: {json.dumps(marker, separators=(',', ':'))} -->"
     )
-    issue = gh.create_issue(
-        f"Session: {title}", body, ["kind:session", f"project:{cfg['project']}", "status:working"]
-    )
+    labels = ["kind:session", "status:working"]
+    if cfg["project"] != "*":
+        labels.append(f"project:{cfg['project']}")
+    issue = gh.create_issue(f"Session: {title}", body, labels)
     st["issue"] = issue["number"]
     return int(issue["number"])
 
 
 def push(cfg: dict[str, Any], st: dict[str, Any], what: str, text: str, kind: str) -> None:
-    title = f"{cfg['project']} · {what}"
+    project = st.get("project") or cfg["project"]
+    title = f"{project} · {what}"
     send_push(title, text, session_link() or st.get("issueUrl"), kind)
 
 

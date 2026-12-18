@@ -21,6 +21,7 @@ PROTECTED = (
     ".claude/settings.json",
     ".claude/projects-dashboard/",
     ".github/workflows/",
+    "agent-kit/",
 )
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MUTATING_SHELL = re.compile(r"(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bgit\s+rm\b|\bchmod\b|\btruncate\b)")
@@ -31,11 +32,16 @@ def project_dir() -> Path:
 
 
 def is_protected(path: str) -> bool:
+    # Checked anywhere in the path, so a project checked out next to the inbox
+    # (multi-repo runner sessions) is protected too.
+    full = "/" + Path(path).resolve().as_posix().lstrip("/")
     try:
         rel = Path(path).resolve().relative_to(project_dir()).as_posix()
     except ValueError:
         rel = path
-    return any(rel == p.rstrip("/") or rel.startswith(p) for p in PROTECTED)
+    return any(
+        rel == p.rstrip("/") or rel.startswith(p) or ("/" + p.rstrip("/")) in full for p in PROTECTED
+    )
 
 
 def check_bash(cmd: str) -> tuple[str, str] | None:

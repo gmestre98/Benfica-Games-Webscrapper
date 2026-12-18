@@ -79,10 +79,12 @@ def cmd_claim(n: int) -> int:
         print("STOP: this issue was not written by the owner.")
         gh.set_status(n, "status:failed")
         return 3
-    if f"project:{cfg['project']}" not in labels:
+    project = next((l.split(":", 1)[1] for l in labels if l.startswith("project:")), None)
+    # The inbox's own copy of the kit ("*") serves every project; a project's copy only itself.
+    if not project or (cfg["project"] != "*" and project != cfg["project"]):
         print(f"STOP: issue #{n} is not for project {cfg['project']}.")
         return 3
-    reason = budget_block(gh, cfg["project"])
+    reason = budget_block(gh, project)
     if reason:
         gh.set_status(n, None)
         gh.comment(n, f"Not started: {reason}.")
@@ -90,7 +92,7 @@ def cmd_claim(n: int) -> int:
         return 3
     sid = require_session()
     st = load_state(sid)
-    st.update({"issue": n, "claimed": True, "issueUrl": issue.get("html_url")})
+    st.update({"issue": n, "claimed": True, "issueUrl": issue.get("html_url"), "project": project})
     save_state(sid, st)
     gh.update_marker(
         n, {"session": session_link(), "branch": current_branch(), "started": now_iso()}
