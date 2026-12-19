@@ -28,7 +28,11 @@ except Exception:  # pragma: no cover - very old Python or no tzdata
     LISBON = timezone.utc
 
 KIT_DIR = Path(__file__).resolve().parent.parent  # .claude/projects-dashboard
-MARKER_RE = re.compile(r"<!-- projects-dashboard: (\{.*?\}) -->", re.S)
+# The proxy of cloud sessions puts backticks around a bare session link, which can leave one
+# before `-->`. Markers therefore store only the session's id, and damaged ones are still read.
+MARKER_RE = re.compile(r"<!-- projects-dashboard: (\{(?:(?!-->).)*\})[ `]*-->", re.S)
+SESSION_RE = re.compile(r"(?:https://claude\.ai/code/)?(session_[A-Za-z0-9_-]+)")
+SESSION_URL = "https://claude.ai/code/"
 STATUS_PREFIX = "status:"
 RUN_PREFIX = "run:"  # older per-project form
 RUN_LABEL = "run"
@@ -105,7 +109,7 @@ def session_link() -> str | None:
         return None
     if rid.startswith("cse_"):
         rid = "session_" + rid[len("cse_") :]
-    return f"https://claude.ai/code/{rid}"
+    return SESSION_URL + rid
 
 
 def current_branch() -> str | None:
@@ -126,23 +130,25 @@ def current_branch() -> str | None:
 
 
 def read_marker(body: str | None) -> dict[str, Any]:
-    if not body:
-        return {}
-    m = MARKER_RE.search(body)
-    if not m:
-        return {}
-    try:
-        return json.loads(m.group(1))
-    except json.JSONDecodeError:
-        return {}
+    """Everything the issue's markers say; the latest one wins."""
+    out: dict[str, Any] = {}
+    for m in MARKER_RE.finditer(body or ""):
+        try:
+            out.update(json.loads(m.group(1)))
+        except json.JSONDecodeError:
+            continue
+    found = SESSION_RE.search(out.get("session") or "")
+    if found:
+        out["session"] = SESSION_URL + found.group(1)
+    return out
 
 
 def write_marker(body: str | None, data: dict[str, Any]) -> str:
+    found = SESSION_RE.search(data.get("session") or "")
+    if found:
+        data = {**data, "session": found.group(1)}
     block = f"<!-- projects-dashboard: {json.dumps(data, separators=(',', ':'))} -->"
-    body = body or ""
-    if MARKER_RE.search(body):
-        return MARKER_RE.sub(lambda _m: block, body, count=1)
-    return (body.rstrip() + "\n\n" + block).lstrip()
+    return (MARKER_RE.sub("", body or "").rstrip() + "\n\n" + block).lstrip()
 
 
 # --- GitHub -----------------------------------------------------------------

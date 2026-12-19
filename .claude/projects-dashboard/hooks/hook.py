@@ -32,6 +32,7 @@ from pd_common import (  # noqa: E402
     send_push,
     session_link,
     state_dir,
+    write_marker,
 )
 
 
@@ -46,10 +47,7 @@ def ensure_issue(gh: GitHub, cfg: dict[str, Any], st: dict[str, Any]) -> int:
         "branch": current_branch(),
         "started": st.get("started") or now_iso(),
     }
-    body = (
-        "Session started outside the dashboard.\n\n"
-        + f"<!-- projects-dashboard: {json.dumps(marker, separators=(',', ':'))} -->"
-    )
+    body = write_marker("Session started outside the dashboard.", marker)
     labels = ["kind:session", "status:working"]
     if cfg["project"] != "*":
         labels.append(f"project:{cfg['project']}")
